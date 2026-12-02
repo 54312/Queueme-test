@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">QueueMe</string>
+    <string name="tagline">Smart queue and wait-time manager</string>
+    <string name="customer_mode">Customer</string>
+    <string name="provider_mode">Shop Owner</string>
+    <string name="join_queue">Join Queue</string>
+    <string name="enter_code">Enter Shop Code</string>
+    <string name="scan_qr">Scan QR Code</string>
+    <string name="ticket_ready">It\'s done bro!</string>
+    <string name="now_serving">Now Serving</string>
+    <string name="estimated_wait">Estimated Wait</string>
+    <string name="rate_experience">Rate Experience</string>
+    <string name="admob_app_id" translatable="false">ca-app-pub-4053499314580029~7309706772</string>
+    <string name="admob_banner_ad_unit_id" translatable="false">ca-app-pub-4053499314580029/6892125562</string>
+    <string name="admob_interstitial_ad_unit_id" translatable="false">ca-app-pub-4053499314580029/9997635200</string>
+    <string name="tos_agree_prefix">I agree to the </string>
+    <string name="tos_link_label">Terms of Service</string>
+    <string name="tos_required_error">Please agree to the Terms of Service before signing in.</string>
+    <string name="tos_browser_error">No browser app found to open Terms of Service.</string>
+    <string name="wallet_title">Game Coins Wallet</string>
+    <string name="wallet_rate_note">100 coins = 1 currency unit across participating shops</string>
+    <string name="coin_discount_settings_title">Coin Discount Settings</string>
+</resources>

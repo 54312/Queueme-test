@@ -1,0 +1,276 @@
+{
+  "entities": {
+    "UserSession": {
+      "title": "UserSession",
+      "description": "Tracks the authenticated user's active queue ticket reference across app restarts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "activeShopId": { "type": "string", "description": "Shop ID of the user's currently active queue ticket, or empty string." },
+        "activeTicketId": { "type": "string", "description": "Ticket ID of the user's currently active queue ticket, or empty string." },
+        "maxShopsAllowed": { "type": "integer", "description": "Maximum number of concurrent active shops allowed (1 free shop, or 2 while extra_shop_subscription is active)." },
+        "subscriptionActive": { "type": "boolean", "description": "Whether the owner currently holds an active Google Play extra_shop_subscription entitlement." },
+        "redeemedPurchaseTokens": { "type": "array", "items": { "type": "string" }, "description": "Acknowledged Google Play purchase tokens associated with shop slot subscriptions." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when session doc was created (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "activeShopId", "activeTicketId", "createdAt", "updatedAt"]
+    },
+    "Shop": {
+      "title": "Shop",
+      "description": "A business counter/shop managing a live digital queue.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the shop owner." },
+        "name": { "type": "string", "description": "Display name of the shop." },
+        "category": { "type": "string", "description": "Business category (e.g., Salon, Clinic, Cafe)." },
+        "description": { "type": "string", "description": "Short shop description." },
+        "shortCode": { "type": "string", "description": "4 to 6 digit numeric join code." },
+        "averageWaitMinutesPerPerson": { "type": "integer", "description": "Estimated wait time per customer in minutes." },
+        "acceptingQueue": { "type": "boolean", "description": "Whether customers can currently discover and join this shop's queue." },
+        "acceptsCoinDiscount": { "type": "boolean", "description": "Whether shop accepts game coins for checkout discounts (opt-in, default false)." },
+        "maxCoinDiscountPercent": { "type": "integer", "description": "Maximum percentage discount allowed per order using coins (5 to 50, default 20)." },
+        "coinsPerCurrencyUnit": { "type": "integer", "description": "Conversion rate of coins equal to 1.00 currency unit (default 100)." },
+        "workingDays": { "type": "array", "items": { "type": "string" }, "description": "Active weekday codes (MON..SUN) when the shop operates." },
+        "openTime": { "type": "string", "description": "Formatted opening time (e.g., 09:00 AM)." },
+        "closeTime": { "type": "string", "description": "Formatted closing time (e.g., 08:00 PM)." },
+        "nextTicketNumber": { "type": "integer", "description": "Monotonically incremented counter for issuing sequential tokens." },
+        "currentServingNumber": { "type": "integer", "description": "Most recent ticket number called to the counter." },
+        "activeWaitingCount": { "type": "integer", "description": "Approximate count of customers currently waiting in line." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when shop was created (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when shop was last updated (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "category",
+        "description",
+        "shortCode",
+        "averageWaitMinutesPerPerson",
+        "acceptingQueue",
+        "nextTicketNumber",
+        "currentServingNumber",
+        "activeWaitingCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "A bookable queue service offered by a shop.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "description": "Parent shop ID." },
+        "shopOwnerId": { "type": "string", "description": "Denormalized owner UID of the parent shop." },
+        "shopAcceptingQueue": { "type": "boolean", "description": "Denormalized flag indicating whether parent shop accepts queue joins." },
+        "name": { "type": "string", "description": "Service name." },
+        "durationMinutes": { "type": "integer", "description": "Estimated duration in minutes." },
+        "price": { "type": "number", "description": "Service price per item or unit." },
+        "unit": { "type": "string", "enum": ["ITEM", "KG", "GRAM", "LITRE", "ML"], "description": "Measurement unit for pricing and quantity entry." },
+        "description": { "type": "string", "description": "Optional service description." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when service was created (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when service was updated (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "shopId",
+        "shopOwnerId",
+        "shopAcceptingQueue",
+        "name",
+        "durationMinutes",
+        "price",
+        "description",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QueueTicket": {
+      "title": "QueueTicket",
+      "description": "A customer's live queue token at a shop.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "description": "Parent shop ID." },
+        "shopOwnerId": { "type": "string", "description": "Denormalized UID of the shop owner." },
+        "customerUid": { "type": "string", "description": "Firebase Auth UID of the customer who joined." },
+        "serviceId": { "type": "string", "description": "Optional selected service ID." },
+        "serviceName": { "type": "string", "description": "Selected service name or formatted multi-item order summary." },
+        "customerName": { "type": "string", "description": "Customer display name." },
+        "customerPhone": { "type": "string", "description": "Optional customer phone number visible only to shop owner and the customer." },
+        "customerNote": { "type": "string", "description": "Optional customer message or special instructions for the shop owner." },
+        "totalQuantity": { "type": "number", "description": "Total item or weight/volume quantity ordered while booking (supports decimals like 2.5 kg or 1.25 L)." },
+        "totalPrice": { "type": "number", "description": "Net payable order total after any redeemed coin discount." },
+        "originalPrice": { "type": "number", "description": "Original pre-discount order subtotal." },
+        "discountAmount": { "type": "number", "description": "Currency discount redeemed from game coins." },
+        "coinsRedeemed": { "type": "integer", "description": "Number of coins deducted from customer's shared wallet for this ticket." },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PAID"], "description": "Counter payment confirmation status for the booked slot." },
+        "paymentMethod": { "type": "string", "enum": ["NONE", "CASH", "CARD", "UPI"], "description": "Method used when customer pays at the counter." },
+        "paidAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp when shop owner confirmed payment." },
+        "ticketNumber": { "type": "integer", "description": "Sequential ticket number (e.g., 1 -> Q-001)." },
+        "status": { "type": "string", "enum": ["WAITING", "SERVING", "COMPLETED", "CANCELLED"], "description": "Lifecycle status of the queue ticket." },
+        "estimatedWaitMinutes": { "type": "integer", "description": "Estimated wait time in minutes." },
+        "joinedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when customer joined (FieldValue.serverTimestamp())." },
+        "servingStartedAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp when customer was called." },
+        "completedAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp when service was completed." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "shopId",
+        "shopOwnerId",
+        "customerUid",
+        "serviceName",
+        "customerName",
+        "customerPhone",
+        "ticketNumber",
+        "status",
+        "estimatedWaitMinutes",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Customer rating and review submitted after queue completion.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "description": "Parent shop ID." },
+        "shopOwnerId": { "type": "string", "description": "Denormalized UID of the shop owner." },
+        "customerUid": { "type": "string", "description": "Firebase Auth UID of the reviewing customer." },
+        "ticketId": { "type": "string", "description": "Completed queue ticket ID." },
+        "customerName": { "type": "string", "description": "Reviewer's name." },
+        "rating": { "type": "integer", "description": "Star rating from 1 to 5." },
+        "comment": { "type": "string", "description": "Optional text feedback." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when feedback was created (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "shopId",
+        "shopOwnerId",
+        "customerUid",
+        "ticketId",
+        "customerName",
+        "rating",
+        "comment",
+        "createdAt"
+      ]
+    },
+    "TicketHistory": {
+      "title": "TicketHistory",
+      "description": "Customer-owned booking history and receipt record synced with live shop tickets.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the customer." },
+        "shopId": { "type": "string", "description": "Shop ID for this visit." },
+        "shopName": { "type": "string", "description": "Shop display name captured at booking time." },
+        "shopShortCode": { "type": "string", "description": "Shop 4-6 digit code." },
+        "ticketId": { "type": "string", "description": "Original ticket ID inside /shops/{shopId}/tickets." },
+        "ticketNumber": { "type": "integer", "description": "Sequential queue number (e.g., 1 -> Q-001)." },
+        "customerName": { "type": "string", "description": "Customer display name on the ticket." },
+        "serviceName": { "type": "string", "description": "Service or multi-item order summary." },
+        "customerNote": { "type": "string", "description": "Optional customer instructions." },
+        "totalQuantity": { "type": "number", "description": "Total ordered item or weight/volume quantity." },
+        "totalPrice": { "type": "number", "description": "Net payable order total after any redeemed coin discount." },
+        "originalPrice": { "type": "number", "description": "Original pre-discount order subtotal." },
+        "discountAmount": { "type": "number", "description": "Currency discount redeemed from game coins." },
+        "coinsRedeemed": { "type": "integer", "description": "Number of coins redeemed for this booking." },
+        "status": { "type": "string", "enum": ["WAITING", "SERVING", "COMPLETED", "CANCELLED"], "description": "Synced ticket status." },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PAID"], "description": "Synced counter payment status." },
+        "paymentMethod": { "type": "string", "enum": ["NONE", "CASH", "CARD", "UPI"], "description": "Synced payment method." },
+        "joinedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when customer joined." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest update." }
+      },
+      "required": [
+        "userId",
+        "shopId",
+        "shopName",
+        "shopShortCode",
+        "ticketId",
+        "ticketNumber",
+        "customerName",
+        "serviceName",
+        "status",
+        "paymentStatus",
+        "paymentMethod",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "ShopCode": {
+      "title": "ShopCode",
+      "description": "Unique 4 to 6 digit join code reservation mapping directly to a shop document.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "Unique 4 to 6 digit numeric shop join code matching the document ID." },
+        "shopId": { "type": "string", "description": "Firestore document ID of the shop owning this code." },
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the shop owner." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when code was reserved (FieldValue.serverTimestamp())." }
+      },
+      "required": ["code", "shopId", "ownerId", "createdAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Shared per-user coin wallet synchronized across connected game apps and QueueMe.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the wallet owner." },
+        "coinBalance": { "type": "integer", "description": "Current spendable coin balance." },
+        "lifetimeEarned": { "type": "integer", "description": "Total lifetime coins credited from connected games." },
+        "lifetimeRedeemed": { "type": "integer", "description": "Total net lifetime coins spent on QueueMe discounts." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest wallet mutation." }
+      },
+      "required": ["userId", "coinBalance", "lifetimeEarned", "lifetimeRedeemed", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Append-only ledger record of coin earnings, QueueMe discount redemptions, and cancellation refunds.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the wallet owner." },
+        "type": { "type": "string", "enum": ["EARN", "REDEEM", "REFUND"], "description": "Ledger transaction type." },
+        "amount": { "type": "integer", "description": "Positive coin count moved in this entry." },
+        "sourceApp": { "type": "string", "description": "Origin app name (e.g. QueueMe or connected game app)." },
+        "shopId": { "type": "string", "description": "Optional QueueMe shop ID for redemptions or refunds." },
+        "shopName": { "type": "string", "description": "Optional QueueMe shop name for ledger display." },
+        "ticketId": { "type": "string", "description": "Optional QueueMe ticket ID linked to this coin movement." },
+        "note": { "type": "string", "description": "Human-readable note describing the transaction." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when transaction was recorded." }
+      },
+      "required": ["userId", "type", "amount", "sourceApp", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSession" },
+      "description": "Per-user session tracking active queue ticket across restarts."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/TicketHistory" },
+      "description": "Customer-owned queue ticket history and receipt summary."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Central per-user coin wallet shared across connected games and QueueMe."
+    },
+    "/wallets/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Append-only ledger of coin earnings, discount redemptions, and cancellation refunds."
+    },
+    "/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Top-level collection of shops participating in real-time digital queues."
+    },
+    "/shopCodes/{code}": {
+      "schema": { "$ref": "#/entities/ShopCode" },
+      "description": "Uniqueness lock index for 4 to 6 digit shop codes, preventing collisions across auto-expanding tiers."
+    },
+    "/shops/{shopId}/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Services menu offered by each shop."
+    },
+    "/shops/{shopId}/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/QueueTicket" },
+      "description": "Real-time customer queue tickets for a shop."
+    },
+    "/shops/{shopId}/feedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "Customer ratings and reviews for a shop."
+    }
+  }
+}

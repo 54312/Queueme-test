@@ -1,0 +1,6 @@
+{
+  "name": "QueueMe",
+  "description": "Smart real-time queue tracker and shop wait-time management app",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

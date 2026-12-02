@@ -1,0 +1,570 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unspecified paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isShopOwner(shopId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/shops/$(shopId)) &&
+             get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidWorkingDays(days) {
+      return days is list &&
+             days.size() >= 0 &&
+             days.size() <= 7 &&
+             (days.size() == 0 || days[0] is string);
+    }
+
+    function userMaxShops(data) {
+      return ('maxShopsAllowed' in data) ? data.maxShopsAllowed : 1;
+    }
+
+    function userSubActive(data) {
+      return ('subscriptionActive' in data) ? data.subscriptionActive : false;
+    }
+
+    function userPurchaseTokens(data) {
+      return ('redeemedPurchaseTokens' in data) ? data.redeemedPurchaseTokens : [];
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserSession(data, userId) {
+      return data.userId == userId &&
+             data.activeShopId is string && data.activeShopId.size() <= 128 &&
+             data.activeTicketId is string && data.activeTicketId.size() <= 128 &&
+             (!('maxShopsAllowed' in data) || (data.maxShopsAllowed is int && data.maxShopsAllowed >= 1 && data.maxShopsAllowed <= 50)) &&
+             (!('subscriptionActive' in data) || data.subscriptionActive is bool) &&
+             (!('redeemedPurchaseTokens' in data) || (data.redeemedPurchaseTokens is list && data.redeemedPurchaseTokens.size() <= 50)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShop(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.shortCode is string && data.shortCode.matches('^[0-9]{4,6}$') &&
+             data.averageWaitMinutesPerPerson is int &&
+             data.averageWaitMinutesPerPerson >= 1 && data.averageWaitMinutesPerPerson <= 240 &&
+             data.acceptingQueue is bool &&
+             (!('acceptsCoinDiscount' in data) || data.acceptsCoinDiscount is bool) &&
+             (!('maxCoinDiscountPercent' in data) || (data.maxCoinDiscountPercent is int && data.maxCoinDiscountPercent >= 5 && data.maxCoinDiscountPercent <= 50)) &&
+             (!('coinsPerCurrencyUnit' in data) || (data.coinsPerCurrencyUnit is int && data.coinsPerCurrencyUnit >= 1 && data.coinsPerCurrencyUnit <= 10000)) &&
+             (!('workingDays' in data) || isValidWorkingDays(data.workingDays)) &&
+             (!('openTime' in data) || (data.openTime is string && data.openTime.size() >= 1 && data.openTime.size() <= 24)) &&
+             (!('closeTime' in data) || (data.closeTime is string && data.closeTime.size() >= 1 && data.closeTime.size() <= 24)) &&
+             data.nextTicketNumber is int && data.nextTicketNumber >= 0 &&
+             data.currentServingNumber is int && data.currentServingNumber >= 0 &&
+             data.activeWaitingCount is int && data.activeWaitingCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidService(data, shopId) {
+      return data.shopId == shopId &&
+             data.shopOwnerId is string && data.shopOwnerId.size() >= 1 && data.shopOwnerId.size() <= 128 &&
+             data.shopAcceptingQueue is bool &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 480 &&
+             data.price is number && data.price >= 0 && data.price <= 100000 &&
+             (!('unit' in data) || data.unit in ['ITEM', 'KG', 'GRAM', 'LITRE', 'ML']) &&
+             data.description is string && data.description.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTicket(data, shopId) {
+      return data.shopId == shopId &&
+             data.shopOwnerId is string && data.shopOwnerId.size() >= 1 && data.shopOwnerId.size() <= 128 &&
+             data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             (!('serviceId' in data) || (data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 128)) &&
+             data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 300 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60 &&
+             data.customerPhone is string && data.customerPhone.size() <= 30 &&
+             (!('customerNote' in data) || (data.customerNote is string && data.customerNote.size() <= 250)) &&
+             (!('totalQuantity' in data) || (data.totalQuantity is number && data.totalQuantity > 0 && data.totalQuantity <= 999)) &&
+             (!('totalPrice' in data) || (data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 1000000)) &&
+             (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000)) &&
+             (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000)) &&
+             (!('coinsRedeemed' in data) || (data.coinsRedeemed is int && data.coinsRedeemed >= 0 && data.coinsRedeemed <= 10000000)) &&
+             (!('originalPrice' in data) || !('discountAmount' in data) || data.discountAmount <= data.originalPrice) &&
+             (!('paymentStatus' in data) || data.paymentStatus in ['UNPAID', 'PAID']) &&
+             (!('paymentMethod' in data) || data.paymentMethod in ['NONE', 'CASH', 'CARD', 'UPI']) &&
+             (!('paidAt' in data) || (data.paidAt is timestamp && data.paidAt <= request.time)) &&
+             (!('paymentStatus' in data) || data.paymentStatus == 'UNPAID' || (('paymentMethod' in data) && data.paymentMethod in ['CASH', 'CARD', 'UPI'])) &&
+             data.ticketNumber is int && data.ticketNumber >= 1 &&
+             data.status in ['WAITING', 'SERVING', 'COMPLETED', 'CANCELLED'] &&
+             data.estimatedWaitMinutes is int && data.estimatedWaitMinutes >= 0 && data.estimatedWaitMinutes <= 1440 &&
+             data.joinedAt is timestamp && data.joinedAt <= request.time &&
+             (!('servingStartedAt' in data) || (data.servingStartedAt is timestamp && data.servingStartedAt <= request.time)) &&
+             (!('completedAt' in data) || (data.completedAt is timestamp && data.completedAt <= request.time)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFeedback(data, shopId) {
+      return data.shopId == shopId &&
+             data.shopOwnerId is string && data.shopOwnerId.size() >= 1 && data.shopOwnerId.size() <= 128 &&
+             data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             isValidId(data.ticketId) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60 &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.comment is string && data.comment.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidTicketHistory(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.shopId) &&
+             data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 80 &&
+             data.shopShortCode is string && data.shopShortCode.size() <= 10 &&
+             isValidId(data.ticketId) &&
+             data.ticketNumber is int && data.ticketNumber >= 1 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60 &&
+             data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 300 &&
+             (!('customerNote' in data) || (data.customerNote is string && data.customerNote.size() <= 250)) &&
+             (!('totalQuantity' in data) || (data.totalQuantity is number && data.totalQuantity > 0 && data.totalQuantity <= 999)) &&
+             (!('totalPrice' in data) || (data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 1000000)) &&
+             (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000)) &&
+             (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000)) &&
+             (!('coinsRedeemed' in data) || (data.coinsRedeemed is int && data.coinsRedeemed >= 0 && data.coinsRedeemed <= 10000000)) &&
+             (!('originalPrice' in data) || !('discountAmount' in data) || data.discountAmount <= data.originalPrice) &&
+             data.status in ['WAITING', 'SERVING', 'COMPLETED', 'CANCELLED'] &&
+             data.paymentStatus in ['UNPAID', 'PAID'] &&
+             data.paymentMethod in ['NONE', 'CASH', 'CARD', 'UPI'] &&
+             data.joinedAt is timestamp && data.joinedAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWallet(data, userId) {
+      return data.userId == userId &&
+             data.coinBalance is int && data.coinBalance >= 0 && data.coinBalance <= 10000000 &&
+             data.lifetimeEarned is int && data.lifetimeEarned >= 0 && data.lifetimeEarned <= 50000000 &&
+             data.lifetimeRedeemed is int && data.lifetimeRedeemed >= 0 && data.lifetimeRedeemed <= 50000000 &&
+             data.coinBalance <= data.lifetimeEarned &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWalletTransaction(data, userId) {
+      return data.userId == userId &&
+             data.type in ['EARN', 'REDEEM', 'REFUND'] &&
+             data.amount is int && data.amount >= 1 && data.amount <= 1000000 &&
+             data.sourceApp is string && data.sourceApp.size() >= 1 && data.sourceApp.size() <= 60 &&
+             (!('shopId' in data) || (data.shopId is string && data.shopId.size() <= 128)) &&
+             (!('shopName' in data) || (data.shopName is string && data.shopName.size() <= 80)) &&
+             (!('ticketId' in data) || (data.ticketId is string && data.ticketId.size() <= 128)) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Session & Owner Shop Quota State
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'activeShopId', 'activeTicketId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'activeShopId', 'activeTicketId',
+                         'maxShopsAllowed', 'subscriptionActive', 'redeemedPurchaseTokens',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserSession(incoming(), userId) &&
+                       (
+                         (userMaxShops(incoming()) == 1 && !userSubActive(incoming()) && userPurchaseTokens(incoming()).size() == 0) ||
+                         (userSubActive(incoming()) == true &&
+                          userMaxShops(incoming()) == 2 &&
+                          userPurchaseTokens(incoming()).size() == 1 &&
+                          userPurchaseTokens(incoming())[0] is string &&
+                          userPurchaseTokens(incoming())[0].size() >= 8 &&
+                          userPurchaseTokens(incoming())[0].size() <= 512)
+                       );
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserSession(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'activeShopId', 'activeTicketId',
+                         'maxShopsAllowed', 'subscriptionActive', 'redeemedPurchaseTokens',
+                         'updatedAt'
+                       ]) &&
+                       (
+                         // Case 1: Active ticket update with unchanged quota & subscription
+                         (userMaxShops(incoming()) == userMaxShops(existing()) &&
+                          userSubActive(incoming()) == userSubActive(existing()) &&
+                          userPurchaseTokens(incoming()) == userPurchaseTokens(existing())) ||
+                         // Case 2: Subscription activation or restoration (max 2 total shops)
+                         (userSubActive(incoming()) == true &&
+                          userMaxShops(incoming()) == 2 &&
+                          (
+                            (userPurchaseTokens(incoming()).hasAll(userPurchaseTokens(existing())) &&
+                             userPurchaseTokens(incoming()).size() == userPurchaseTokens(existing()).size() + 1 &&
+                             userPurchaseTokens(incoming())[userPurchaseTokens(incoming()).size() - 1] is string &&
+                             userPurchaseTokens(incoming())[userPurchaseTokens(incoming()).size() - 1].size() >= 8 &&
+                             userPurchaseTokens(incoming())[userPurchaseTokens(incoming()).size() - 1].size() <= 512) ||
+                            (userPurchaseTokens(existing()).size() >= 1 &&
+                             userPurchaseTokens(incoming()) == userPurchaseTokens(existing()))
+                          )) ||
+                         // Case 3: Subscription expired or cancelled -> revert quota to 1
+                         (userSubActive(incoming()) == false &&
+                          userMaxShops(incoming()) == 1 &&
+                          userPurchaseTokens(incoming()) == userPurchaseTokens(existing()))
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 1b. Customer Ticket History Subcollection
+      match /history/{historyId} {
+        allow get, list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(historyId) &&
+                         incoming().userId == userId &&
+                         incoming().ticketId == historyId &&
+                         incoming().keys().hasAll([
+                           'userId', 'shopId', 'shopName', 'shopShortCode',
+                           'ticketId', 'ticketNumber', 'customerName', 'serviceName',
+                           'status', 'paymentStatus', 'paymentMethod',
+                           'joinedAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'shopId', 'shopName', 'shopShortCode',
+                           'ticketId', 'ticketNumber', 'customerName', 'serviceName',
+                           'customerNote', 'totalQuantity', 'totalPrice',
+                           'originalPrice', 'discountAmount', 'coinsRedeemed',
+                           'status', 'paymentStatus', 'paymentMethod',
+                           'joinedAt', 'updatedAt'
+                         ]) &&
+                         isValidTicketHistory(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(historyId) &&
+                         isValidTicketHistory(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().shopId == existing().shopId &&
+                         incoming().ticketId == existing().ticketId &&
+                         incoming().ticketNumber == existing().ticketNumber &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'paymentStatus', 'paymentMethod', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(historyId);
+      }
+    }
+
+    // 2. Shops Collection
+    match /shops/{shopId} {
+      allow get: if isSignedIn() && isValidId(shopId) &&
+                    (existing().acceptingQueue == true || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (existing().acceptingQueue == true || existing().ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(shopId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().nextTicketNumber == 0 &&
+                       incoming().currentServingNumber == 0 &&
+                       incoming().activeWaitingCount == 0 &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'name', 'category', 'description', 'shortCode',
+                         'averageWaitMinutesPerPerson', 'acceptingQueue',
+                         'nextTicketNumber', 'currentServingNumber', 'activeWaitingCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'name', 'category', 'description', 'shortCode',
+                         'averageWaitMinutesPerPerson', 'acceptingQueue',
+                         'acceptsCoinDiscount', 'maxCoinDiscountPercent', 'coinsPerCurrencyUnit',
+                         'workingDays', 'openTime', 'closeTime',
+                         'nextTicketNumber', 'currentServingNumber', 'activeWaitingCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidShop(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(shopId) &&
+                       isValidShop(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action A: Shop owner updates shop details, schedule, queue counters, coin discount rules, or status
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'name', 'category', 'description', 'shortCode',
+                            'averageWaitMinutesPerPerson', 'acceptingQueue',
+                            'acceptsCoinDiscount', 'maxCoinDiscountPercent', 'coinsPerCurrencyUnit',
+                            'workingDays', 'openTime', 'closeTime',
+                            'currentServingNumber', 'activeWaitingCount', 'updatedAt'
+                          ])) ||
+                         // Action B: Customer atomically increments queue counter when joining an open shop
+                         (existing().acceptingQueue == true &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'nextTicketNumber', 'activeWaitingCount', 'updatedAt'
+                          ]) &&
+                          incoming().nextTicketNumber == existing().nextTicketNumber + 1 &&
+                          incoming().activeWaitingCount == existing().activeWaitingCount + 1) ||
+                         // Action C: Customer atomically decrements waiting counter when leaving a queue
+                         (incoming().diff(existing()).affectedKeys().hasOnly([
+                            'activeWaitingCount', 'updatedAt'
+                          ]) &&
+                          existing().activeWaitingCount >= 1 &&
+                          incoming().activeWaitingCount == existing().activeWaitingCount - 1)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(shopId) && existing().ownerId == request.auth.uid;
+
+      // 3. Shop Services Subcollection
+      match /services/{serviceId} {
+        allow get: if isSignedIn() && isValidId(shopId) && isValidId(serviceId) &&
+                      (existing().shopAcceptingQueue == true || existing().shopOwnerId == request.auth.uid);
+
+        allow list: if isSignedIn() && isValidId(shopId) &&
+                       (existing().shopAcceptingQueue == true || existing().shopOwnerId == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(shopId) && isValidId(serviceId) &&
+                         incoming().shopOwnerId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'shopId', 'shopOwnerId', 'shopAcceptingQueue', 'name',
+                           'durationMinutes', 'price', 'description', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'shopId', 'shopOwnerId', 'shopAcceptingQueue', 'name',
+                           'durationMinutes', 'price', 'unit', 'description', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidService(incoming(), shopId) &&
+                         isShopOwner(shopId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(shopId) && isValidId(serviceId) &&
+                         isValidService(incoming(), shopId) &&
+                         (existing().shopOwnerId == request.auth.uid || isShopOwner(shopId)) &&
+                         incoming().shopId == existing().shopId &&
+                         incoming().shopOwnerId == existing().shopOwnerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'durationMinutes', 'price', 'unit', 'description', 'shopAcceptingQueue', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(shopId) && isValidId(serviceId) &&
+                         (existing().shopOwnerId == request.auth.uid || isShopOwner(shopId));
+      }
+
+      // 4. Shop Queue Tickets Subcollection
+      match /tickets/{ticketId} {
+        allow get: if isSignedIn() && isValidId(shopId) && isValidId(ticketId) &&
+                      (existing().shopOwnerId == request.auth.uid || existing().customerUid == request.auth.uid);
+
+        allow list: if isSignedIn() && isValidId(shopId) &&
+                       (existing().shopOwnerId == request.auth.uid || existing().customerUid == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(shopId) && isValidId(ticketId) &&
+                         incoming().customerUid == request.auth.uid &&
+                         incoming().status == 'WAITING' &&
+                         (!('paymentStatus' in incoming()) || incoming().paymentStatus == 'UNPAID') &&
+                         (!('paymentMethod' in incoming()) || incoming().paymentMethod == 'NONE') &&
+                         !('paidAt' in incoming()) &&
+                         incoming().keys().hasAll([
+                           'shopId', 'shopOwnerId', 'customerUid', 'serviceName',
+                           'customerName', 'customerPhone', 'ticketNumber', 'status',
+                           'estimatedWaitMinutes', 'joinedAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'shopId', 'shopOwnerId', 'customerUid', 'serviceId', 'serviceName',
+                           'customerName', 'customerPhone', 'customerNote', 'totalQuantity', 'totalPrice',
+                           'originalPrice', 'discountAmount', 'coinsRedeemed',
+                           'paymentStatus', 'paymentMethod', 'paidAt',
+                           'ticketNumber', 'status',
+                           'estimatedWaitMinutes', 'joinedAt', 'servingStartedAt', 'completedAt', 'updatedAt'
+                         ]) &&
+                         isValidTicket(incoming(), shopId) &&
+                         get(/databases/$(database)/documents/shops/$(shopId)).data.acceptingQueue == true &&
+                         incoming().shopOwnerId == get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId;
+
+        allow update: if isSignedIn() &&
+                         isValidId(shopId) && isValidId(ticketId) &&
+                         isValidTicket(incoming(), shopId) &&
+                         // Terminal state locking: COMPLETED and CANCELLED tickets cannot be mutated
+                         !(existing().status in ['COMPLETED', 'CANCELLED']) &&
+                         // Immutable identity and creation fields
+                         incoming().shopId == existing().shopId &&
+                         incoming().shopOwnerId == existing().shopOwnerId &&
+                         incoming().customerUid == existing().customerUid &&
+                         incoming().customerName == existing().customerName &&
+                         incoming().customerPhone == existing().customerPhone &&
+                         incoming().serviceName == existing().serviceName &&
+                         incoming().ticketNumber == existing().ticketNumber &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         (
+                           // Tier 1: Shop Owner transitions ticket status, delays wait time, or confirms payment
+                           (existing().shopOwnerId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'status', 'servingStartedAt', 'completedAt', 'estimatedWaitMinutes',
+                              'paymentStatus', 'paymentMethod', 'paidAt', 'updatedAt'
+                            ])) ||
+                           // Tier 2: Customer leaves queue while still WAITING
+                           (existing().customerUid == request.auth.uid &&
+                            existing().status == 'WAITING' &&
+                            incoming().status == 'CANCELLED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() && isValidId(shopId) && isValidId(ticketId) &&
+                         (existing().shopOwnerId == request.auth.uid || isShopOwner(shopId));
+      }
+
+      // 5. Shop Feedbacks Subcollection
+      match /feedbacks/{feedbackId} {
+        allow get: if isSignedIn() && isValidId(shopId) && isValidId(feedbackId) &&
+                      (existing().shopOwnerId == request.auth.uid || existing().customerUid == request.auth.uid);
+
+        allow list: if isSignedIn() && isValidId(shopId) &&
+                       (existing().shopOwnerId == request.auth.uid || existing().customerUid == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(shopId) && isValidId(feedbackId) &&
+                         incoming().customerUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'shopId', 'shopOwnerId', 'customerUid', 'ticketId',
+                           'customerName', 'rating', 'comment', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'shopId', 'shopOwnerId', 'customerUid', 'ticketId',
+                           'customerName', 'rating', 'comment', 'createdAt'
+                         ]) &&
+                         isValidFeedback(incoming(), shopId) &&
+                         incoming().shopOwnerId == get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId &&
+                         exists(/databases/$(database)/documents/shops/$(shopId)/tickets/$(incoming().ticketId)) &&
+                         get(/databases/$(database)/documents/shops/$(shopId)/tickets/$(incoming().ticketId)).data.customerUid == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(shopId) && isValidId(feedbackId) &&
+                         (existing().shopOwnerId == request.auth.uid || isShopOwner(shopId));
+      }
+    }
+
+    // 6. Shop Code Uniqueness Reservations (4 to 6 digit auto-expanding codes)
+    match /shopCodes/{code} {
+      allow get: if isSignedIn() && code.matches('^[0-9]{4,6}$');
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       code.matches('^[0-9]{4,6}$') &&
+                       incoming().code == code &&
+                       incoming().ownerId == request.auth.uid &&
+                       isValidId(incoming().shopId) &&
+                       incoming().keys().hasAll(['code', 'shopId', 'ownerId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['code', 'shopId', 'ownerId', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       getAfter(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/shops/$(incoming().shopId)).data.shortCode == code;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       code.matches('^[0-9]{4,6}$') &&
+                       existing().ownerId == request.auth.uid;
+    }
+
+    // 7. Central Shared Coins Wallet (shared across QueueMe & connected game apps)
+    match /wallets/{userId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'coinBalance', 'lifetimeEarned', 'lifetimeRedeemed', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'coinBalance', 'lifetimeEarned', 'lifetimeRedeemed', 'updatedAt'
+                       ]) &&
+                       isValidWallet(incoming(), userId) &&
+                       incoming().coinBalance <= 5000 &&
+                       incoming().lifetimeEarned == incoming().coinBalance &&
+                       incoming().lifetimeRedeemed == 0;
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidWallet(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'coinBalance', 'lifetimeEarned', 'lifetimeRedeemed', 'updatedAt'
+                       ]) &&
+                       (
+                         // Case 1: Bounded EARN credit from a game session (<= 5,000 coins per write)
+                         (incoming().coinBalance > existing().coinBalance &&
+                          incoming().coinBalance - existing().coinBalance <= 5000 &&
+                          incoming().lifetimeEarned - existing().lifetimeEarned == incoming().coinBalance - existing().coinBalance &&
+                          incoming().lifetimeRedeemed == existing().lifetimeRedeemed) ||
+                         // Case 2: Atomic REDEEM debit at QueueMe checkout
+                         (incoming().coinBalance < existing().coinBalance &&
+                          incoming().lifetimeEarned == existing().lifetimeEarned &&
+                          incoming().lifetimeRedeemed - existing().lifetimeRedeemed == existing().coinBalance - incoming().coinBalance) ||
+                         // Case 3: Atomic REFUND credit when cancelling a WAITING QueueMe ticket
+                         (incoming().coinBalance > existing().coinBalance &&
+                          incoming().lifetimeEarned == existing().lifetimeEarned &&
+                          existing().lifetimeRedeemed - incoming().lifetimeRedeemed == incoming().coinBalance - existing().coinBalance) ||
+                         // Case 4: No-op refresh
+                         (incoming().coinBalance == existing().coinBalance &&
+                          incoming().lifetimeEarned == existing().lifetimeEarned &&
+                          incoming().lifetimeRedeemed == existing().lifetimeRedeemed)
+                       );
+
+      allow delete: if false;
+
+      match /transactions/{txId} {
+        allow get, list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(txId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'type', 'amount', 'sourceApp', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'type', 'amount', 'sourceApp',
+                           'shopId', 'shopName', 'ticketId', 'note', 'createdAt'
+                         ]) &&
+                         isValidWalletTransaction(incoming(), userId);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}
